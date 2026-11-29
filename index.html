@@ -208,6 +208,14 @@
   .at-prev{ margin-bottom:18px; } .at-next{ margin-top:18px; color:#B9C4D6; }
   .at-prev b, .at-next b{ display:block; font-size:.7rem; text-transform:uppercase; letter-spacing:.06em; margin-bottom:2px; }
   .at-main{ overflow-y:auto; }
+  .at-duo{ display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:0 12px 4px; }
+  .at-f{ background:rgba(255,255,255,.07); border:2px solid transparent; border-radius:12px; padding:8px 10px; font-size:.8rem; line-height:1.3; color:#D5DCE7; min-width:0; }
+  .at-f.cur{ border-color:var(--amber); background:rgba(181,114,31,.18); }
+  .at-fh{ display:flex; align-items:center; gap:5px; margin-bottom:3px; color:#fff; } .at-fh b{ flex:1; } .at-fh span:last-child{ font-family:var(--mono); font-size:.75rem; }
+  .at-dot{ width:14px; height:14px; border-radius:50%; flex:none; border:1px solid rgba(255,255,255,.4); display:inline-block; }
+  .at-fl{ overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+  .at-fl.dim{ color:#8FA0BA; }
+  .at-fs{ margin-top:5px; font-weight:700; color:#F3C77A; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
   .at-pred{ margin:0 12px 8px; padding:10px 12px; border-radius:10px; background:rgba(181,114,31,.25); color:#F3C77A; font-size:.95rem; font-weight:600; }
   .at-bot{ display:flex; gap:8px; padding:12px 12px calc(12px + env(safe-area-inset-bottom,0px)); flex-wrap:wrap; }
   .at-bot button{ flex:1; min-width:30%; border:none; border-radius:12px; padding:16px 8px; font-size:1rem; font-weight:800; background:rgba(255,255,255,.14); color:#fff; }
@@ -1549,6 +1557,8 @@ function buildChecklist(p){
       fontes.push(fo);
       const forWho = whoNames(p, b.brush ? b.entries.map(e=>e.item) : f.units.map(u=>u.e.item));
       fo.who = forWho;
+      fo.colors = b.colors.concat([...new Set(b.entries.flatMap(e=>e.glitter||[]))]); fo.frag = fr ? fr.name : ""; fo.brush = b.brush;
+      fo.pour = b.brush ? b.entries.map(e=>e.mold.name+(e.qty>1?" ×"+e.qty:"")).join(", ") : pourList(f.units, p);
       steps.slice(startIdx).forEach(s=>{ if(!s.par){ s.fk = K; s.who = forWho; } });
       timeline.push({ type:"fonte", fk:K, n, grams:+f.grams||0, brush:b.brush, stage:si, colorChange: fi>0 && prevColKey!==colKey,
                       units: b.brush ? b.entries.reduce((s,e)=>s+e.qty,0) : f.units.length });
@@ -1855,7 +1865,8 @@ function renderProject(){
 
   // Résumé
   const plan = computePlan(p);
-  plan.warnings.forEach(w=> app.append(h("div",{class:"warn"},"⚠ "+w)));
+  const wa = weightAlert((p.items||[]).map(it=>it.moldId)); if(wa) app.append(wa);
+  plan.warnings.filter(w=>!/^Poids inconnu/.test(w)).forEach(w=> app.append(h("div",{class:"warn"},"⚠ "+w)));
   if((p.items||[]).length){
     const budget = projectCost(p, plan);
     const cost = budget.total>0 ? budget.total : null;
@@ -2389,6 +2400,7 @@ function renderChecklist(){
   }
   p.checks = p.checks||{}; p.extra = p.extra||{}; p.open = p.open||{};
   const built = buildChecklist(p), { sections } = built;
+  { const wa = weightAlert((p.items||[]).map(it=>it.moldId)); if(wa) app.append(wa); }
   // Ajout des tâches perso
   sections.forEach(s=>{ (p.extra[s.id]||[]).forEach(t=> s.steps.push({ key:t.key, text:t.text, custom:true })); });
   const allKeys = sections.flatMap(s=>s.steps.filter(x=>x.key && !x.sub && !x.info).map(x=>x.key));
@@ -2662,7 +2674,6 @@ function openAtelier(p){
     const fo = st.fk ? built.fontes.find(f=>f.fk===st.fk) : null;
     const whoTxt = x => x && x.who && x.who.length ? " · 👤 "+x.who.join(", ") : "";
     const main = h("div",{class:"at-main", onclick:()=>{ p.checks[st.key] = true; saveNow(); draw(); }},
-      pv ? h("div",{class:"at-prev"}, h("b",{},"✓ Étape précédente"+(pv.section!==st.section?" · "+pv.section:"")), pv.text+whoTxt(pv)) : null,
       st.who && st.who.length ? h("div",{class:"at-who"},"👤 Pour "+st.who.join(", ")) : null,
       h("div",{class:"at-sec"}, st.section+(fo?" · "+fo.label+" ("+fo.grams+" g)":"")),
       st.temp!=null ? h("div",{class:"at-temp"}, st.temp+" °C") : null,
@@ -2672,6 +2683,21 @@ function openAtelier(p){
       nx ? h("div",{class:"at-next"}, h("b",{},"Ensuite"+(nx.section!==st.section?" · "+nx.section:"")), (nx.temp!=null?nx.temp+" °C · ":"")+nx.text+whoTxt(nx)) : null
     );
     ov.append(main);
+    const fi = (()=>{ for(let j=idx;j>=0;j--) if(flat[j].fk) return built.fontes.findIndex(f=>f.fk===flat[j].fk); for(let j=idx;j<flat.length;j++) if(flat[j].fk) return built.fontes.findIndex(f=>f.fk===flat[j].fk); return -1; })();
+    if(fi>=0){
+      const duo = h("div",{class:"at-duo"});
+      built.fontes.slice(fi, fi+2).forEach(f=>{
+        const left = flat.filter(s=>s.fk===f.fk && !p.checks[s.key]);
+        const cur = st.fk===f.fk;
+        duo.append(h("div",{class:"at-f"+(cur?" cur":"")},
+          h("div",{class:"at-fh"}, f.colors.length ? f.colors.map(c=>{ const x = getCol(c); return h("span",{class:"at-dot", style:"background:"+(x?x.color:"#ccc")}); }) : h("span",{class:"at-dot", style:"background:#F4EBDD"}), h("b",{}, f.label), h("span",{}, f.grams+" g")),
+          h("div",{class:"at-fl"}, (f.colors.length ? colorNames(f.colors) : "naturel")+(f.frag?" · "+f.frag:"")),
+          f.who && f.who.length ? h("div",{class:"at-fl"},"👤 "+f.who.join(", ")) : null,
+          h("div",{class:"at-fl dim"}, f.pour),
+          h("div",{class:"at-fs"}, left.length ? (cur?"▶ ":"⏳ ")+left[0].text : "✓ terminé")));
+      });
+      ov.append(duo);
+    }
     const bottom = h("div",{class:"at-bot"});
     bottom.append(h("button",{ onclick:e=>{ e.stopPropagation(); const prev = [...flat.slice(0,idx)].reverse().find(s=>p.checks[s.key]); if(prev){ p.checks[prev.key]=false; saveNow(); draw(); } }},"◀ Retour"));
     bottom.append(h("button",{ onclick:e=>{ e.stopPropagation(); lastSpoken=null; speakText(st.text); }},"🔁 Répéter"));
@@ -2682,6 +2708,8 @@ function openAtelier(p){
     if(lastSpoken!==st.key){ lastSpoken = st.key; speakText((st.who && st.who.length && (!pv || (pv.who||[]).join()!==st.who.join()) ? "Pour "+st.who.join(", ")+". " : "")+(st.temp!=null?"À "+st.temp+" °C. ":"")+st.text); }
   };
   const close = ()=>{ atelierOn = false; try{ speechSynthesis.cancel(); }catch(e){} clearInterval(tick); ov.remove(); rerender(); };
+  const miss = [...new Set((p.items||[]).map(it=>getMold(it.moldId)).filter(m=>m && !(+m.weight>0)).map(m=>m.name))];
+  if(miss.length) toast("⚠ Volume inconnu : "+miss.join(", ")+" — cire non comptée");
   const tick = setInterval(()=>{ const el = ov.querySelector(".at-pred"); if(!el) return; const st = flat.find(s=>!p.checks[s.key]); const fo = st && st.fk ? built.fontes.find(f=>f.fk===st.fk) : null; if(fo){ const pr = fontePrediction(p, fo); if(pr) el.textContent = "🌡️ "+predictionText(pr); } }, 15000);
   draw();
 }
@@ -4474,6 +4502,7 @@ function renderInvite(inv){
   if(inv.responses.length){
     const conf = A.list.filter(x=>!x.moldId && x.how==="conflit"), over = A.list.filter(x=>x.over);
     const pc = h("div",{class:"card"}, h("h2",{},"4. Répartition des moules"));
+    { const wa = weightAlert(A.list.filter(x=>x.moldId).map(x=>x.moldId)); if(wa) pc.append(wa); }
     if(!conf.length && !over.length) pc.append(h("div",{style:"background:#DDEFE3;color:var(--done);border-radius:9px;padding:9px 11px;font-size:.84rem;margin-bottom:8px"},"✓ Chaque bougie a son moule."));
     conf.forEach(x=>{
       const sug = moldSuggestions(inv, x, A.capOf, A.used).slice(0,3);
@@ -4941,6 +4970,21 @@ function onlineSettingsCard(compact){
   if(!S.siteUrl && siteBase()) card.append(h("div",{class:"muted small", style:"margin:-4px 0 8px"},"Vide = adresse actuelle : "+siteBase()));
   card.append(h("button",{class:"btn block", onclick:()=>{ state.ui.onlineSetup = false; saveNow(); rerender(); toast(fbBase() && !/console\.firebase/i.test(S.fbUrl||"") ? "Adresses enregistrées ✓" : "⚠ Adresse de la base à vérifier"); }},"Enregistrer"));
   return card;
+}
+
+/* ---------- Alerte : moules dont le volume de cire n'est pas encore mesuré ---------- */
+function weightAlert(ids){
+  const ms = [...new Set(ids)].map(getMold).filter(m=>m && !(+m.weight>0));
+  if(!ms.length) return null;
+  const box = h("div",{class:"warn", style:"border:2px solid var(--red);background:var(--red-soft);color:var(--ink)"},
+    h("b",{style:"color:var(--red)"},"⚠ Volume de cire inconnu : "+ms.map(m=>m.name).join(", ")),
+    h("div",{class:"small", style:"margin-top:4px"},"Sans ce chiffre, la cire de "+(ms.length>1?"ces moules":"ce moule")+" n'est pas comptée (« ? » à la place du poids). Remplis le moule d'eau, verse-la dans un verre doseur et note les ml (1 ml ≈ 1 g de cire)."));
+  ms.forEach(m=> box.append(h("div",{class:"row", style:"margin-top:6px;gap:8px"},
+    h("span",{class:"grow", style:"font-weight:700"}, m.name),
+    h("input",{ type:"number", inputmode:"decimal", min:1, placeholder:"ml", class:"plain", style:"width:90px;padding:6px 8px",
+      onchange:e=>{ const v = +String(e.target.value).replace(",","."); if(v>0){ m.weight = v; saveNow(); rerender(); toast(m.name+" : "+v+" g de cire ✓"); } } }),
+    h("span",{},"ml"))));
+  return box;
 }
 
 try{ upgradeMoldsReady(); saveNow(); }catch(e){}
