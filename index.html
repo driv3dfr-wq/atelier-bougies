@@ -1411,8 +1411,11 @@ function computePlan(p){
   list.forEach(st=>{
     const bmap = {};
     st.entries.forEach(e=>{
-      const k = (st.behavior==="brush"?"b":"c")+"|"+e.colors.slice().sort().join(",")+"|"+(e.frag||"");
-      (bmap[k] = bmap[k] || { colors:e.colors, frag:e.frag, brush:st.behavior==="brush", entries:[] }).entries.push(e);
+      const isGl = id=>{ const c = getCol(id); return c && c.type==="paillettes"; };
+      const base = st.behavior==="brush" ? e.colors : e.colors.filter(id=>!isGl(id));
+      e.glitter = st.behavior==="brush" ? [] : e.colors.filter(isGl);
+      const k = (st.behavior==="brush"?"b":"c")+"|"+base.slice().sort().join(",")+"|"+(e.frag||"");
+      (bmap[k] = bmap[k] || { colors:base, frag:e.frag, brush:st.behavior==="brush", entries:[] }).entries.push(e);
     });
     st.batches = Object.values(bmap);
     st.marb = st.entries.some(e=>e.marb);
@@ -1424,7 +1427,7 @@ function computePlan(p){
         return;
       }
       const units = [];
-      b.entries.forEach(e=>{ for(let q=0;q<e.qty;q++) units.push({ e, g:e.g }); });
+      b.entries.slice().sort((x,y)=>(x.glitter||[]).sort().join(",").localeCompare((y.glitter||[]).sort().join(","))).forEach(e=>{ for(let q=0;q<e.qty;q++) units.push({ e, g:e.g }); });
       const bins = []; let cur = null;
       units.forEach(u=>{
         if(!cur || (cur.sum+u.g > binCap && cur.units.length)){ cur = { sum:0, units:[] }; bins.push(cur); }
@@ -1437,7 +1440,7 @@ function computePlan(p){
   // Totaux
   let wax=0, net=0, fontes=0; const frag={}, cols=new Set();
   list.forEach(st=>st.batches.forEach(b=>{
-    b.colors.forEach(c=>cols.add(c));
+    b.colors.forEach(c=>cols.add(c)); b.entries.forEach(e=>(e.glitter||[]).forEach(c=>cols.add(c)));
     b.fontes.forEach(f=>{ wax+=f.grams; net+=f.net; fontes++; if(b.frag) frag[b.frag]=(frag[b.frag]||0)+f.grams/(+S.fragRef||700); });
   }));
   return { stages:list, decos, warnings:[...new Set(warnings)], totals:{ wax, net, fontes, frag, cols:[...cols] } };
@@ -1531,7 +1534,12 @@ function buildChecklist(p){
         let instr = [...new Set(b.entries.map(e=>e.instr).filter(Boolean))].join(" ");
         const hasPowder = b.colors.map(getCol).some(c=>c && (c.type==="poudre" || c.type==="paillettes"));
         if(hasPowder && f.units.some(u=>u.e.mold.kind==="verre")) instr += (instr?" ":"")+"⚠ Mica/paillettes dans un pot : risque d'encrasser la mèche, bien remuer avant de couler.";
-        steps.push({ key:K+"x", text:"Couler : "+pourList(f.units, p), temp:+wax.pour, note:instr });
+        const pg = []; f.units.forEach(u=>{ const gk = (u.e.glitter||[]).slice().sort().join(","); let g = pg.find(x=>x.k===gk); if(!g){ g = { k:gk, units:[] }; pg.push(g); } g.units.push(u); });
+        pg.sort((a,c)=> a.k.length-c.k.length);
+        pg.forEach((g,gi)=>{
+          if(g.k) steps.push({ key:K+"gl"+gi, text:(gi>0?"Dans ce qui reste : ":"")+"ajouter "+g.k.split(",").map(id=>(getCol(id)||{}).name||"?").join(" + ")+" (1 pincée, au visuel) et mélanger" });
+          steps.push({ key: gi===0 ? K+"x" : K+"x"+gi, text:"Couler : "+pourList(g.units, p)+(pg.length>1 && gi===0 && !g.k ? " (sans paillettes d'abord)" : ""), temp:+wax.pour, note: gi===0 ? instr : "" });
+        });
       }
       // Fiche de la fonte : étapes concernées + températures cibles (colorant, parfum, coulée)
       const targets = [];
