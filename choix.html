@@ -132,9 +132,9 @@ function allocation(exceptId){
 
 function loadForm(){
   const mine = myId && R[myId];
-  form = mine ? { n:mine.n||"", c:arr(mine.c).map(c=>({ mold:c.mold||"", pens:arr(c.pens), note:c.note||"" })), f:arr(mine.f), m:mine.m||"" }
-              : { n:"", c:[{ mold:"", pens:[], note:"" }], f:[], m:"" };
-  if(!form.c.length) form.c.push({ mold:"", pens:[], note:"" });
+  form = mine ? { n:mine.n||"", c:arr(mine.c).map(c=>({ mold:c.mold||"", pens:arr(c.pens), glitter:c.glitter||"", note:c.note||"" })), f:arr(mine.f), m:mine.m||"" }
+              : { n:"", c:[{ mold:"", pens:[], glitter:"", note:"" }], f:[], m:"" };
+  if(!form.c.length) form.c.push({ mold:"", pens:[], glitter:"", note:"" });
   dirty = false;
 }
 
@@ -190,6 +190,11 @@ function render(){
         onclick:()=>{ c.mold = on ? "" : m.id; dirty = true; render(); } }, ph, h("div",{class:"nm"}, m.name), h("div",{class:"st"}, st)));
     });
     card.append(g);
+    if(O.glitter && O.glitter.length){
+      card.append(h("div",{class:"sub", style:"margin:12px 0 6px"},"Paillettes dans la bougie (facultatif)"));
+      card.append(h("div",{class:"chips"}, O.glitter.map(p=>{ const on = c.glitter===p.id;
+        return h("button",{ type:"button", class:"chip glit"+(on?" on":""), onclick:()=>{ c.glitter = on ? "" : p.id; dirty = true; render(); } }, h("span",{class:"dot", style:"background:"+(p.hex||"#ccc")}, "✨"), p.name); })));
+    }
     if(O.pens && O.pens.length){
       card.append(h("div",{class:"sub", style:"margin:12px 0 6px"},"Déco au stylo après démoulage (facultatif)"));
       card.append(h("div",{class:"chips"}, O.pens.map(p=>{ const on = c.pens.includes(p.id);
@@ -199,19 +204,25 @@ function render(){
       h("input",{ value:c.note, maxlength:120, oninput:e=>{ c.note = e.target.value; dirty = true; } })));
     w.append(card);
   });
-  if(form.c.length < (O.maxCandles||1)) w.append(h("button",{ class:"btn ghost", style:"width:100%;margin-bottom:6px", onclick:()=>{ form.c.push({ mold:"", pens:[], note:"" }); dirty = true; render(); } },"+ Une bougie de plus"));
+  if(form.c.length < (O.maxCandles||1)) w.append(h("button",{ class:"btn ghost", style:"width:100%;margin-bottom:6px", onclick:()=>{ form.c.push({ mold:"", pens:[], glitter:"", note:"" }); dirty = true; render(); } },"+ Une bougie de plus"));
 
-  // Parfums
-  const pick = Math.min(O.pick||3, (O.frags||[]).length);
+  // Couleur + parfum (et « sans parfum, couleur au choix »)
+  const opts = (O.frags||[]).concat(O.colors||[]);
+  const pick = Math.min(O.pick||3, opts.length);
   if(pick){
-    w.append(h("h2",{class:"sec"}, pick>1 ? "Tes "+pick+" parfums préférés" : "Ton parfum préféré"));
-    w.append(h("div",{class:"sub"}, pick>1 ? "Touche-les dans ton ordre de préférence. Chaque parfum a sa couleur : ta bougie aura l'un d'eux, celui qui permet de couler le plus de bougies ensemble." : "Chaque parfum a sa couleur."));
-    w.append(h("div",{class:"card"}, h("div",{class:"chips"}, O.frags.map(f=>{
+    w.append(h("h2",{class:"sec"}, "Couleur et parfum"));
+    w.append(h("div",{class:"sub"}, pick>1 ? "Choisis de 1 à "+pick+" possibilités, dans ton ordre de préférence. Une seule suffit si tu sais ce que tu veux. Plus tu en coches, plus c'est facile de couler ta bougie avec celles des autres." : "Choisis ta couleur et ton parfum."));
+    const chip = f=>{
       const rank = form.f.indexOf(f.id), on = rank>=0;
       return h("button",{ type:"button", class:"chip scent"+(on?" on":""), disabled: !on && form.f.length>=pick || null,
         onclick:()=>{ form.f = on ? form.f.filter(x=>x!==f.id) : form.f.concat([f.id]); dirty = true; render(); } },
-        h("span",{class:"dot", style:"background:"+(f.hex||"#eee")}, on ? rank+1 : ""), h("span",{}, f.name, " ", h("small",{}, f.col && f.col!=="naturel" ? "· "+f.col : "· naturel")));
-    })), h("div",{class:"sub", style:"margin:10px 0 0"}, form.f.length+" / "+pick+" choisi"+(form.f.length>1?"s":""))));
+        h("span",{class:"dot", style:"background:"+(f.hex||"#eee")}, on && pick>1 ? rank+1 : on ? "✓" : ""), h("span",{}, f.name, " ", f.col!=null ? h("small",{}, "· "+f.col) : null));
+    };
+    const card = h("div",{class:"card"});
+    if((O.frags||[]).length) card.append(h("div",{class:"sub", style:"margin-bottom:6px"},"Avec parfum"), h("div",{class:"chips"}, O.frags.map(chip)));
+    if((O.colors||[]).length) card.append(h("div",{class:"sub", style:"margin:12px 0 6px"},"Sans parfum, juste une couleur"), h("div",{class:"chips"}, O.colors.map(chip)));
+    card.append(h("div",{class:"sub", style:"margin:10px 0 0"}, form.f.length+" / "+pick+" choisi"+(form.f.length>1?"s":"")));
+    w.append(card);
   }
   w.append(h("div",{class:"card"}, h("label",{class:"fld", style:"margin:0"}, h("span",{},"Un mot pour l'organisateur (facultatif)"),
     h("textarea",{ maxlength:300, oninput:e=>{ form.m = e.target.value; dirty = true; } }, form.m))));
@@ -219,23 +230,23 @@ function render(){
 
   const nb = form.c.filter(c=>c.mold).length;
   root.append(h("div",{class:"bar"}, h("div",{class:"in"},
-    h("div",{class:"sum"}, nb+" moule"+(nb>1?"s":"")+" · "+form.f.length+"/"+pick+" parfum"+(pick>1?"s":"")),
+    h("div",{class:"sum"}, nb+" moule"+(nb>1?"s":"")+(pick ? " · "+form.f.length+" choix couleur/parfum" : "")),
     h("button",{ class:"btn gold", disabled: sending || null, onclick:send }, myId && R[myId] ? "Enregistrer" : "Valider mes choix"))));
   window.scrollTo(0, y);
 }
 
 async function send(){
-  const pick = Math.min(O.pick||3, (O.frags||[]).length);
+  const pick = Math.min(O.pick||3, (O.frags||[]).length + (O.colors||[]).length);
   const name = form.n.trim();
   if(!name) return toast("Indique ton prénom");
   const c = form.c.filter(x=>x.mold);
   if(!c.length) return toast("Choisis au moins un moule");
-  if(form.f.length < pick) return toast("Choisis "+pick+" parfums");
+  if(pick && !form.f.length) return toast("Choisis au moins une couleur ou un parfum");
   const id = myId || newId();
   const A = allocation(id), seen = {};
   for(const x of c){ seen[x.mold] = (seen[x.mold]||0)+1; if(A.left(x.mold) < seen[x.mold]){ const m = O.molds.find(y=>y.id===x.mold); return toast("« "+(m?m.name:"Ce moule")+" » vient d'être pris : choisis-en un autre"); } }
   const old = R[id];
-  const data = { n:name, c:c.map(x=>({ mold:x.mold, pens:x.pens, note:x.note.trim() })), f:form.f, m:form.m.trim(),
+  const data = { n:name, c:c.map(x=>({ mold:x.mold, pens:x.pens, glitter:x.glitter||"", note:x.note.trim() })), f:form.f, m:form.m.trim(),
                  t: old && old.t ? old.t : { ".sv":"timestamp" }, u:{ ".sv":"timestamp" } };
   sending = true; render();
   try{
@@ -252,7 +263,7 @@ async function send(){
 async function refresh(){
   const d = await req("GET", "");
   O = d && d.offer ? d.offer : null;
-  if(O){ O.molds = arr(O.molds); O.frags = arr(O.frags); O.pens = arr(O.pens); }
+  if(O){ O.molds = arr(O.molds); O.frags = arr(O.frags); O.pens = arr(O.pens); O.colors = arr(O.colors); O.glitter = arr(O.glitter); }
   R = (d && d.responses) || {};
 }
 let pending = false;

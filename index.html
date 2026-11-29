@@ -4387,10 +4387,10 @@ function renderInvite(inv){
     cat.append(h("div",{class:"chips", style:"margin-bottom:4px"}, list.map(c=>h("button",{class:"chip"+(offer[key].includes(c.id)?" on":""), onclick:()=>toggle(offer[key], c.id)},
       c.color ? h("span",{class:"dot", style:"display:inline-block;vertical-align:-2px;margin-right:5px;background:"+c.color}) : null, c.name+(c.stock===0?" (épuisé)":"")))));
   };
-  colGroup("Couleurs (invitation par fichier seulement)", "colors", state.colorants.filter(c=>!["stylo","paillettes"].includes(c.type)));
+  colGroup("Couleurs (pour les associations et le « sans parfum »)", "colors", state.colorants.filter(c=>!["stylo","paillettes"].includes(c.type)));
   if(offer.styles.includes("paillettes")) colGroup("Paillettes", "glitter", state.colorants.filter(c=>c.type==="paillettes"));
   if(offer.styles.includes("stylo")) colGroup("Stylos", "pens", state.colorants.filter(c=>c.type==="stylo"));
-  colGroup("Parfums", "frags", state.fragrances.map(f=>Object.assign({}, f, { color:FRAG_HEX[(f.name||"").trim().toLowerCase()]||"#F4D9E4", type:"frag" })));
+  if(!Array.isArray(inv.combos)) colGroup("Parfums", "frags", state.fragrances.map(f=>Object.assign({}, f, { color:FRAG_HEX[(f.name||"").trim().toLowerCase()]||"#F4D9E4", type:"frag" })));
   cat.append(scentColorBox(inv));
   cat.append(h("div",{class:"row", style:"margin-top:12px;gap:10px"},
     h("span",{class:"grow", style:"font-size:.84rem"},"Coulées par moule silicone dans la journée"),
@@ -4686,60 +4686,98 @@ function scentSuggest(inv){
   });
   return out;
 }
+/* ---------- Associations couleur + parfum (V3.1) ----------
+   inv.combos = [{ id, frag, color }] défini par l'organisateur (autant qu'il veut).
+   Tant qu'il n'est pas créé, une association par parfum coché (id = id du parfum, couleur = scentColor).
+   Un choix « col:<id colorant> » = sans parfum, couleur au choix. */
+function invCombos(inv){
+  if(Array.isArray(inv.combos)) return inv.combos.filter(c=>getFrag(c.frag));
+  return (inv.offer.frags||[]).filter(id=>getFrag(id)).map(fid=>({ id:fid, frag:fid, color:scentColorOf(inv, fid) }));
+}
+function comboOf(inv, id){
+  if(!id) return null;
+  if(String(id).startsWith("col:")){ const c = getCol(id.slice(4)); return c ? { id, frag:"", color:c.id } : null; }
+  const c = invCombos(inv).find(x=>x.id===id); if(c) return c;
+  return getFrag(id) ? { id, frag:id, color:scentColorOf(inv, id) } : null;
+}
+const comboKey = c => (c.frag||"")+"|"+(c.color||"");
+function comboName(c){
+  if(!c) return "?";
+  const f = getFrag(c.frag), col = getCol(c.color);
+  if(!f) return (col ? col.name : "naturel")+" (sans parfum)";
+  return f.name+" · "+(col ? col.name : "naturel");
+}
+function materializeCombos(inv){
+  if(!Array.isArray(inv.combos)) inv.combos = invCombos(inv).map(c=>Object.assign({}, c));
+  return inv.combos;
+}
 function assignScents(inv, L){
   const S = L.filter(x=>x.moldId && x.r.likes && x.r.likes.length);
   const ov = inv.scentOv || {}, pool = new Set();
-  S.forEach(x=>{ const o = ov[x.key]; if(o && getFrag(o)){ x.scent = o; x.scentHow = "choix manuel"; } else pool.add(x); });
-  // Glouton : on retient d'abord le parfum aimé par le plus de monde → peu de fontes différentes
+  S.forEach(x=>{ const o = comboOf(inv, ov[x.key]); if(o){ x.combo = o; x.scentHow = "choix manuel"; } else pool.add(x); });
+  // Glouton : on retient d'abord l'association choisie par le plus de monde → peu de fontes différentes
+  const likesOf = x => x.r.likes.map(id=>comboOf(inv,id)).filter(Boolean);
   while(pool.size){
-    const score = {};
-    pool.forEach(x=> x.r.likes.forEach((f,i)=>{ if(getFrag(f)) score[f] = (score[f]||0) + 10 + Math.max(0, 2-i); }));
-    S.forEach(x=>{ if(!pool.has(x) && x.scent && score[x.scent]!=null) score[x.scent] += 4; });
+    const score = {}, byKey = {};
+    pool.forEach(x=> likesOf(x).forEach((c,i)=>{ const k = comboKey(c); byKey[k] = byKey[k] || c; score[k] = (score[k]||0) + 10 + Math.max(0, 2-i); }));
+    S.forEach(x=>{ if(!pool.has(x) && x.combo){ const k = comboKey(x.combo); if(score[k]!=null) score[k] += 4; } });
     const best = Object.entries(score).sort((a,b)=>b[1]-a[1])[0];
-    if(!best){ pool.forEach(x=>{ x.scent = ""; x.scentHow = "parfum inconnu"; }); break; }
-    [...pool].forEach(x=>{ const i = x.r.likes.indexOf(best[0]); if(i>=0){ x.scent = best[0]; x.scentHow = i===0 ? "parfum préféré" : "parfum n°"+(i+1); pool.delete(x); } });
+    if(!best){ pool.forEach(x=>{ x.combo = null; x.scentHow = "choix inconnu"; }); break; }
+    [...pool].forEach(x=>{ const i = likesOf(x).findIndex(c=>comboKey(c)===best[0]); if(i>=0){ x.combo = likesOf(x)[i]; x.scentHow = i===0 ? "1er choix" : "choix n°"+(i+1); pool.delete(x); } });
   }
   S.forEach(x=>{
-    const col = scentColorOf(inv, x.scent);
-    x.e = Object.assign({}, x.c, { style:"uni", colors: col && getCol(col) ? [col] : [], glitter:"", frag:x.scent||"" });
+    const c = x.combo || {}, col = getCol(c.color) ? [c.color] : [];
+    x.scent = c.frag || "";
+    x.e = Object.assign({}, x.c, { style:"uni", colors: col, glitter: x.c.glitter && getCol(x.c.glitter) ? x.c.glitter : "", frag: x.scent });
   });
 }
 function scentLine(inv, r, x){
-  const nm = id=>{ const f = getFrag(id); return f ? f.name : "?"; };
-  let s = "aime "+r.likes.map(nm).join(", ");
-  if(x && x.scent){ const c = getCol(scentColorOf(inv, x.scent)); s += " → "+nm(x.scent)+(c?" ("+c.name+")":" (naturel)"); }
+  let s = "aime "+r.likes.map(id=>comboName(comboOf(inv,id))).join(", ");
+  if(x && x.combo) s += " → "+comboName(x.combo);
+  const gl = x && getCol(x.c.glitter); if(gl) s += " · "+gl.name;
   const pens = ((x && x.c.pens)||[]).map(getCol).filter(Boolean);
   if(pens.length) s += " · stylo "+pens.map(c=>c.name).join(", ");
   return s;
 }
 function scentSelect(inv, r, x){
   inv.scentOv = inv.scentOv || {};
-  const ids = [...new Set(r.likes.concat(inv.offer.frags||[]))].filter(id=>getFrag(id));
+  const list = [], seen = new Set();
+  r.likes.concat(invCombos(inv).map(c=>c.id)).forEach(id=>{ const c = comboOf(inv,id); if(c && !seen.has(id)){ seen.add(id); list.push(c); } });
   return h("select",{ class:"plain", style:"margin-top:6px;padding:6px 8px;font-size:14px", value:inv.scentOv[x.key]||"",
       onchange:e=>{ if(e.target.value) inv.scentOv[x.key] = e.target.value; else delete inv.scentOv[x.key]; saveNow(); rerender(); } },
-    h("option",{value:""},"Parfum : auto ("+(getFrag(x.scent)||{}).name+")"),
-    ids.map(id=>h("option",{value:id}, (r.likes.includes(id)?"♥ ":"")+getFrag(id).name)));
+    h("option",{value:""},"Couleur + parfum : auto ("+(x.combo ? comboName(x.combo) : "?")+")"),
+    list.map(c=>h("option",{value:c.id}, (r.likes.includes(c.id)?"♥ ":"")+comboName(c))));
 }
 function scentColorBox(inv){
-  inv.scentColor = inv.scentColor || {};
   if(inv.pickScents==null) inv.pickScents = 3;
+  if(inv.noScent==null) inv.noScent = true;
   const box = h("div",{style:"margin-top:14px;padding:10px 12px;border-radius:10px;background:var(--amber-soft)"},
-    h("b",{},"🎨 Une couleur par parfum"),
-    h("div",{class:"muted small", style:"margin:4px 0 8px"},"Chaque invité choisit les parfums qu'il aime ; la couleur suit le parfum. Tu fais donc une fonte par parfum, pas une par personne."));
-  box.append(h("div",{class:"row", style:"margin-bottom:8px"}, h("span",{class:"grow", style:"font-size:.86rem"},"Parfums à choisir par personne"),
-    h("div",{style:"width:90px"}, sel(inv,"pickScents",[[1,"1"],[2,"2"],[3,"3"],[4,"4"],[5,"5"]], ()=>{ inv.pickScents = +inv.pickScents; saveNow(); }))));
+    h("b",{},"🎨 Associations couleur + parfum"),
+    h("div",{class:"muted small", style:"margin:4px 0 8px"},"Tu crées autant d'associations que tu veux (le même parfum peut avoir plusieurs couleurs). Chaque invité en choisit une ou plusieurs ; tu fais une fonte par association, pas une par personne."));
   const cols = state.colorants.filter(c=>!["stylo","paillettes"].includes(c.type));
-  (inv.offer.frags||[]).map(getFrag).filter(Boolean).forEach(f=>{
-    const cur = scentColorOf(inv, f.id), c = getCol(cur);
-    box.append(h("div",{class:"row", style:"padding:4px 0"},
+  const frags = state.fragrances;
+  const combos = invCombos(inv);
+  combos.forEach((cb,i)=>{
+    const c = getCol(cb.color);
+    box.append(h("div",{class:"row", style:"padding:4px 0;gap:6px"},
       h("span",{class:"dot", style:"width:18px;height:18px;flex:none;background:"+(c?c.color:"#fff")+";border:1px solid var(--border)"}),
-      h("span",{style:"width:38%;font-size:.86rem;font-weight:700"}, f.name),
-      h("select",{ class:"plain grow", style:"padding:6px 8px;font-size:14px", value:cur, onchange:e=>{ inv.scentColor[f.id] = e.target.value; saveNow(); rerender(); } },
-        h("option",{value:""},"Naturel (sans colorant)"), cols.map(x=>h("option",{value:x.id}, x.name+(x.stock===0?" (épuisé)":""))))));
+      h("select",{ class:"plain", style:"width:40%;padding:6px 8px;font-size:14px", value:cb.frag, onchange:e=>{ const L = materializeCombos(inv); L[i].frag = e.target.value; syncComboFrags(inv); saveNow(); rerender(); } },
+        frags.map(f=>h("option",{value:f.id}, f.name+(f.stock===0?" (épuisé)":"")))),
+      h("select",{ class:"plain grow", style:"padding:6px 8px;font-size:14px", value:cb.color||"", onchange:e=>{ const L = materializeCombos(inv); L[i].color = e.target.value; saveNow(); rerender(); } },
+        h("option",{value:""},"Naturel"), cols.map(x=>h("option",{value:x.id}, x.name+(x.stock===0?" (épuisé)":"")))),
+      h("button",{class:"xbtn", title:"Retirer", onclick:()=>{ const L = materializeCombos(inv); L.splice(i,1); syncComboFrags(inv); saveNow(); rerender(); }},"✕")));
   });
-  if(!(inv.offer.frags||[]).length) box.append(h("div",{class:"muted small"},"Coche d'abord les parfums proposés juste au-dessus."));
+  if(frags.length) box.append(h("button",{class:"dashed", style:"margin:6px 0 10px", onclick:()=>{
+    const L = materializeCombos(inv); const last = L[L.length-1];
+    L.push({ id:"cb_"+uid(), frag: last ? last.frag : frags[0].id, color:"" }); syncComboFrags(inv); saveNow(); rerender(); }},"+ Ajouter une association"));
+  box.append(h("div",{class:"row", style:"margin:4px 0 8px"}, h("span",{class:"grow", style:"font-size:.86rem"},"Choix maximum par personne (au moins 1)"),
+    h("div",{style:"width:90px"}, sel(inv,"pickScents",[1,2,3,4,5,6,7,8].map(n=>[n,n+""]), ()=>{ inv.pickScents = +inv.pickScents; saveNow(); }))));
+  box.append(h("label",{class:"row", style:"gap:8px;font-size:.86rem"},
+    h("input",{ type:"checkbox", checked:!!inv.noScent, style:"width:20px;height:20px", onchange:e=>{ inv.noScent = e.target.checked; saveNow(); rerender(); } }),
+    h("span",{class:"grow"},"Proposer aussi « sans parfum, couleur au choix » (parmi les couleurs cochées plus haut)")));
   return box;
 }
+function syncComboFrags(inv){ inv.offer.frags = [...new Set((inv.combos||[]).map(c=>c.frag).filter(id=>getFrag(id)))]; }
 
 /* ---------- Base en ligne (Firebase Realtime Database, API REST) ---------- */
 function fbBase(){
@@ -4770,11 +4808,14 @@ async function onlineOffer(inv){
     const m = getMold(id); if(!m) continue;
     molds.push({ id:m.id, name:m.name, kind:m.kind, cap:A.capOf(m.id), emoji:moldEmoji(m), photo:(await moldThumb(m))||"", note:m.inviteNote||"", w:+m.weight||0 });
   }
-  const frags = (inv.offer.frags||[]).map(getFrag).filter(Boolean).map(f=>{ const c = getCol(scentColorOf(inv, f.id)); return { id:f.id, name:f.name, hex:c ? c.color : (FRAG_HEX[(f.name||"").trim().toLowerCase()]||"#F4EBDD"), col:c ? c.name : "naturel" }; });
+  const hexOf = c => { const col = getCol(c.color), f = getFrag(c.frag); return col ? col.color : (f && FRAG_HEX[(f.name||"").trim().toLowerCase()]) || "#F4EBDD"; };
+  const frags = invCombos(inv).map(c=>({ id:c.id, name:getFrag(c.frag).name, hex:hexOf(c), col:getCol(c.color) ? getCol(c.color).name : "naturel" }));
+  const colors = inv.noScent===false ? [] : (inv.offer.colors||[]).map(getCol).filter(c=>c && !["stylo","paillettes"].includes(c.type) && c.stock!==0).map(c=>({ id:"col:"+c.id, name:c.name, hex:c.color }));
+  const glitter = inv.offer.styles.includes("paillettes") ? (inv.offer.glitter||[]).map(getCol).filter(c=>c && c.stock!==0).map(c=>({ id:c.id, name:c.name, hex:c.color })) : [];
   const pens = inv.offer.styles.includes("stylo") ? (inv.offer.pens||[]).map(getCol).filter(Boolean).map(c=>({ id:c.id, name:c.name, hex:c.color })) : [];
   return { title:inv.title||"Atelier bougies", date:inv.date||"", time:inv.time||"", place:inv.place||"", host:inv.host||"", message:inv.message||"",
     deadline:inv.deadline||"", maxCandles:+inv.maxCandles||2, pick:+inv.pickScents||3, commonFee:inv.commonFee==null?null:+inv.commonFee, currency:state.settings.currency,
-    closed:!!inv.onlineClosed, molds, frags, pens, v:3 };
+    closed:!!inv.onlineClosed, molds, frags, colors, glitter, pens, v:4 };
 }
 async function onlinePublish(inv){
   try{
@@ -4792,7 +4833,7 @@ function onlineMerge(inv, data){
   inv.responses = inv.responses.filter(r=> !r.web || data[r.web]);
   if(inv.responses.length!==before) changed = true;
   Object.entries(data).filter(([k,v])=>v && v.n).sort((a,b)=>(a[1].t||0)-(b[1].t||0)).forEach(([k,v])=>{
-    const candles = arr(v.c).filter(x=>x && x.mold).map(x=>({ mold:x.mold, alt:"", style:"uni", colors:[], glitter:"", pens:arr(x.pens), frag:"", note:x.note||"" }));
+    const candles = arr(v.c).filter(x=>x && x.mold).map(x=>({ mold:x.mold, alt:"", style:"uni", colors:[], glitter:x.glitter||"", pens:arr(x.pens), frag:"", note:x.note||"" }));
     const likes = arr(v.f).filter(Boolean), name = String(v.n).trim().slice(0,40);
     const sig = JSON.stringify([name, candles, likes, v.m||""]);
     const r = inv.responses.find(x=>x.web===k);
