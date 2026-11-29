@@ -2683,7 +2683,7 @@ function openAtelier(p){
       nx ? h("div",{class:"at-next"}, h("b",{},"Ensuite"+(nx.section!==st.section?" · "+nx.section:"")), (nx.temp!=null?nx.temp+" °C · ":"")+nx.text+whoTxt(nx)) : null
     );
     ov.append(main);
-    const fi = (()=>{ for(let j=idx;j>=0;j--) if(flat[j].fk) return built.fontes.findIndex(f=>f.fk===flat[j].fk); for(let j=idx;j<flat.length;j++) if(flat[j].fk) return built.fontes.findIndex(f=>f.fk===flat[j].fk); return -1; })();
+    const fi = built.fontes.findIndex(f=> flat.some(s=>s.fk===f.fk && !p.checks[s.key]));   // 1re fonte pas encore terminée : elle part à gauche, la suivante à droite
     if(fi>=0){
       const duo = h("div",{class:"at-duo"});
       built.fontes.slice(fi, fi+2).forEach(f=>{
